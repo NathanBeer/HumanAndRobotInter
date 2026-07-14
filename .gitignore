@@ -1,0 +1,29 @@
+# Python bytecode
+__pycache__/
+*.py[cod]
+
+# Model weights - downloaded automatically by ultralytics on first run.
+# ~6MB, and it's generated, not source. Don't commit it.
+yolov8n.pt
+*.pt
+
+# Whisper model cache
+.cache/
+
+# Generated audio
+*.mp3
+/tmp/robot_beep.wav
+
+# Keep bark.wav OUT of ignore - it IS a source asset, not generated.
+!bark.wav
+
+# Virtual environments
+venv/
+env/
+.venv/
+
+# Editor / OS noise
+.vscode/
+.idea/
+.DS_Store
+*.swp
