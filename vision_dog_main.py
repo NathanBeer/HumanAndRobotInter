@@ -52,8 +52,8 @@ def resolve_target(spoken_target):
 
 def do_trick(raw_text):
     """
-    If the utterance is a dog command ('תשב', 'תיתן יד'), perform it and bark
-    when finished. Returns True if a trick was performed.
+    If the utterance is a dog command ('תשב', 'תיתן יד'), perform it.
+    Returns True if a trick was performed.
     """
     result = RobotActions.match_trick(raw_text)
     if result is None:
@@ -61,12 +61,25 @@ def do_trick(raw_text):
 
     action_id, reply, name = result
     print(f"[Main] Trick: '{name}' (action {action_id})")
+
+    # Stand up first if the robot is currently sitting or resting.
+    RobotMovement.handler.stand_up()
+
     RobotSpeech.speak(reply)
-    RobotMovement.handler.perform_action(
-        action_id,
-        wait_seconds=RobotActions.action_duration(action_id),
-    )
-    RobotSpeech.bark()   # acknowledge finishing, like a real dog
+
+    if name == "sit":
+        # Do NOT play the sit ANIMATION (action 12). It only plays and then
+        # springs back to standing, and worse, it clobbers the held leg pose if
+        # we apply one right after. Instead build the sit purely from the leg
+        # pose, which holds on its own until the next command stands it up.
+        RobotMovement.handler.hold_sit()
+    else:
+        RobotMovement.handler.perform_action(
+            action_id,
+            wait_seconds=RobotActions.action_duration(action_id),
+        )
+
+    RobotSpeech.bark()
     return True
 
 
@@ -81,7 +94,7 @@ def farewell():
     # Stand up first - the robot may be sitting from an earlier trick, and
     # it can't turn properly from a seated pose.
     RobotMovement.handler.reset()
-    RobotMovement.handler.turn_right(speed=TURN_90_SPEED, duration=TURN_90_DURATION)
+    RobotMovement.handler.turn_left(speed=TURN_90_SPEED, duration=TURN_90_DURATION)
 
     RobotMovement.handler.perform_action(
         WAVE_ACTION,
