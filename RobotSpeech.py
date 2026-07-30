@@ -21,7 +21,7 @@ import RobotLanguage
 # instead of whatever mpg123 would pick by default (which was routing to the
 # wrong device). Run "aplay -l" to confirm card 1 is still correct if you
 # ever swap hardware.
-AUDIO_PLAYER_CMD = "mpg123 -a plughw:1,0 -q"
+AUDIO_PLAYER_CMD = "mpg123 -a plughw:1,0 -f 150000  -q"
 
 # =============================================================================
 # DOG MODE
@@ -39,7 +39,7 @@ AUDIO_PLAYER_CMD = "mpg123 -a plughw:1,0 -q"
 # person already knowing how the robot works.
 #
 # Set to False to get the talking robot back.
-DOG_MODE = True
+DOG_MODE = False
 
 CACHE_DIR = os.path.expanduser("~/.cache/robot_speech")
 os.makedirs(CACHE_DIR, exist_ok=True)

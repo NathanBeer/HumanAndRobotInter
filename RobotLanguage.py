@@ -140,7 +140,7 @@ CALL_PHRASES = {
 # What ends the session. Deliberately does NOT include "שלום", because that
 # means both hello and goodbye in Hebrew and would clash with the wave trick.
 GOODBYE_PHRASES = {
-    "he": ["לך לנוח", "תלך לנוח", "לך תנוח", "לנוח"],
+    "he": ["לך לנוח", "תלך לנוח", "לך תנוח", "לנוח", "תנוח", "לך לישון", "תלך לישון", "לישון", "תישן"],
     "en": ["go rest", "go to sleep", "rest"],
 }[LANGUAGE]
 
@@ -152,37 +152,49 @@ GOODBYE_PHRASES = {
 PHRASES = {
     "he": {
         "starting_up": "מתחיל לפעול, רגע בבקשה.",
-        "ask_target": "איזה חפץ תרצה שאמצא? הב הב",
+        "ask_target": "איזה חפץ תרצה שאמצא?  ",
         "didnt_catch": "סליחה, לא הבנתי. נסה שוב בבקשה.",
         "no_object_heard": "לא שמעתי שם של חפץ. נסה שוב בבקשה.",
         "unknown_object": "סליחה, אני לא יודע לחפש {target}. תוכל לחזור על זה?",
         "searching": "מחפש {target}.",
         "found_walking": "מצאתי את ה{target}. הולך לכיוונו.",
         "not_found": "לא הצלחתי למצוא {target}. בוא ננסה שוב.",
-        "anything_else": "מצאתי את ה{target}. יש עוד משהו שתרצה שאמצא? הב הב",
+        "anything_else": "מצאתי את ה{target}. יש עוד משהו שתרצה שאמצא?  ",
         "shutting_down": "בסדר, מכבה. להתראות!",
         "coming": "אני בא!",
         "ask_anything": "מה תרצה שאעשה? אני יכול למצוא חפץ או לעשות תרגיל.",
         "ask_again": "מה אתה רוצה שאעשה עכשיו?",
         "goodbye": "להתראות! היה כיף.",
         "not_understood": "לא הבנתי מה ביקשת. תוכל לחזור על זה?",
+        "obstacle_named": "יש {target} בדרך. אני עוצר.",
+        "obstacle_generic": "יש מכשול בדרך. אני עוצר.",
+        "path_clear": "הדרך פנויה, אני ממשיך.",
+        "avoiding": "זהירות, אני מנסה לעקוף.",
+        "shall_not_pass": "אני לא מצליח לעבור. בוא ננסה משהו אחר.",
+        "listening": "אני מקשיב"
     },
     "en": {
         "starting_up": "Starting up, please wait a moment.",
-        "ask_target": "What object would you like me to find? Roof roof",
+        "ask_target": "What object would you like me to find?",
         "didnt_catch": "Sorry, I didn't catch that. Please try again.",
         "no_object_heard": "I didn't hear an object name. Please try again.",
         "unknown_object": "Sorry, I don't know how to look for {target}. Could you say that again?",
         "searching": "Searching for {target}.",
         "found_walking": "I found the {target}. Walking toward it.",
         "not_found": "I could not find the {target}. Let's try again.",
-        "anything_else": "I found the {target}. Is there anything else you'd like me to find? Bark bark",
+        "anything_else": "I found the {target}. Is there anything else you'd like me to find?",
         "shutting_down": "Okay, shutting down. Goodbye!",
         "coming": "I'm coming!",
         "ask_anything": "What would you like me to do? I can find an object or do a trick.",
         "ask_again": "What would you like me to do now?",
         "goodbye": "Goodbye! That was fun.",
         "not_understood": "I didn't understand that. Could you say it again?",
+        "obstacle_named": "There's a {target} in the way. Stopping.",
+        "obstacle_generic": "There's an obstacle in the way. Stopping.",
+        "path_clear": "The path is clear, continuing.",
+        "avoiding": "Careful, I'm trying to go around.",
+        "shall_not_pass": "I can't get past. Let's try something else.",
+        "listening": "I'm listening"
     },
 }[LANGUAGE]
 

@@ -71,7 +71,7 @@ def _play_listen_cue():
     """
     try:
         import RobotSpeech
-        RobotSpeech.bark()
+        RobotSpeech.speak(RobotLanguage.phrase("listening"))
     except Exception as e:
         print(f"[Hearing] Could not play listen cue (non-critical): {e}")
 

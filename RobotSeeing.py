@@ -143,7 +143,7 @@ def get_detections(confidence=0.4):
         return []
 
     model = _get_model()
-    results = model(frame, verbose=False, conf=confidence)
+    results = model(frame, verbose=False, conf=confidence, imgsz=480)
 
     names = model.names
     frame_width = frame.shape[1]

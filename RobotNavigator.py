@@ -1,7 +1,8 @@
 """
 RobotNavigator.py:
 Runs the 360-degree search pattern, checking the camera after each turn
-to see if the target object has come into view.
+to see if the target object has come into view, then approaches it while
+avoiding a ball placed in its path.
 """
 
 import time
@@ -9,6 +10,7 @@ import RobotMovement
 import RobotSeeing
 import RobotSpeech
 import RobotLanguage
+import RobotAvoid          # colour-ball obstacle avoidance
 
 # How many steps to divide the 360-degree turn into. More steps = smaller
 # gaps between checks = less likely to rotate straight past a narrow object,
@@ -27,56 +29,36 @@ TURN_DURATION = 0.65
 
 # Short pause after stopping, before capturing a frame - lets the robot's
 # camera stop shaking/settle from the turn so the frame isn't motion-blurred.
-# Trimmed from 0.4 to 0.25 to speed up the overall search.
 SETTLE_TIME = 0.15
 
 # How many detection attempts per stop, in case a single frame misses
-# the object due to blur, angle, or a momentary bad exposure. Dropped from
-# 2 to 1 to speed up the search - if you start missing objects again,
-# bump this back to 2 (the settle pause above should already reduce blur
-# enough that a single check is usually reliable).
+# the object due to blur, angle, or a momentary bad exposure.
 CHECKS_PER_STEP = 1
 
 # --- Centering settings ---
-# The 360-degree search only checks the camera AFTER each discrete turn
-# step stops, so the object is often first spotted off to one side (the
-# robot only just rotated far enough to catch a glimpse of it), not dead
-# ahead. Without centering, "found it" ends up meaning "somewhere in the
-# camera's view", and the robot then walks straight ahead past a target
-# that was actually off to its left/right. These settings add a quick
-# corrective-turn step to bring the object toward the center of frame
-# before committing to walking forward.
-
-# How close to dead-center (0.5) the object's box center must be to count
-# as "in front of" the robot. 0.12 means the middle 24% of the frame width
-# counts as centered - tune tighter (smaller) for more precise alignment,
-# looser (larger) if corrections take too long / overshoot.
 CENTER_TOLERANCE = 0.12
-
-# How many corrective turns to attempt before giving up and just
-# proceeding anyway (better than looping forever on a borderline case).
 MAX_CENTER_ATTEMPTS = 4
 
-# --- Walking-to-target settings ---
-# There's no depth sensor, so distance is estimated from how large the
-# object's bounding box is in frame - the closer the robot gets, the
-# bigger the box. Walk in short increments, re-checking box size after
-# each one, instead of one blind fixed-duration guess.
-
-# A SINGLE threshold does not work here, because box height depends on how
-# tall the object physically is, not just how far away it is. A person
-# several metres away already fills >0.5 of the frame's height (people are
-# tall); a bottle right next to the robot might only fill 0.3. So the
-# "close enough" size has to be per object.
+# --- Steering-while-walking settings ---
+# The robot doesn't walk perfectly straight - it curves slightly to one side
+# as it goes (mechanical, every legged robot does it). Centering only happens
+# BEFORE the walk, so without a mid-walk correction that drift accumulates and
+# the robot arrives beside the target instead of at it. These control the
+# correction applied during the approach.
 #
-# These are starting estimates - watch the "box height ratio=" numbers the
-# robot prints while approaching and adjust. The right value for an object
-# is roughly whatever ratio you see when the robot is standing where you'd
-# want it to stop.
+# How far off-centre the target can drift before we correct. Looser than
+# CENTER_TOLERANCE so we're not stopping to correct constantly - just catching
+# real drift. If it still arrives off to the side, lower this.
+WALK_STEER_TOLERANCE = 0.18
+# Duration of the corrective nudge while walking. Short - it's a small steer,
+# not a full centering turn. Too long and it over-corrects and wobbles.
+WALK_STEER_DURATION = 0.22
+
+# --- Walking-to-target settings ---
 CLOSE_ENOUGH_BY_CLASS = {
     # tall objects - fill the frame vertically from far away
-    "person": 0.92,
-    "chair": 0.80,
+    "person": 0.70,
+    "chair": 0.50,
     "couch": 0.80,
     "refrigerator": 0.90,
     "tv": 0.70,
@@ -95,22 +77,10 @@ CLOSE_ENOUGH_BY_CLASS = {
     "apple": 0.30,
 }
 
-# Used for any class not listed above.
 DEFAULT_CLOSE_ENOUGH_HEIGHT_RATIO = 0.6
 
-# Walking speed (XGO translation step size, valid range roughly -25..25).
 WALK_SPEED = 12
-
-# Safety cap: the robot walks continuously while checking the camera, so
-# the limit is wall-clock time rather than a number of discrete steps.
-# If it hasn't reached the target within this long, it stops rather than
-# walking indefinitely (e.g. the object is unreachable, or the size
-# estimate for that class is wrong).
 MAX_WALK_SECONDS = 15
-
-# How many consecutive frames the target can be missing before we give up.
-# One missed frame is normal while moving (motion blur, bad angle) and
-# isn't reason to abort the approach.
 MAX_CONSECUTIVE_MISSES = 3
 
 
@@ -121,11 +91,8 @@ def _close_enough_threshold(target):
 
 def _find_match(target, detections):
     """
-    Loose matching against a list of detections (from RobotSeeing.get_detections()):
-    checks whether the target word appears in, or matches, any detected
-    object's name. Handles cases like target='person' matching detected
-    'person', and target='phone' matching 'cell phone'.
-    Returns the matching detection dict, or None if not found.
+    Loose matching against a list of detections. Returns the matching
+    detection dict, or None if not found.
     """
     target = target.lower().strip()
     for detection in detections:
@@ -136,8 +103,7 @@ def _find_match(target, detections):
 
 
 def _check_for_target(target):
-    """Takes a couple of quick looks at the current position and returns
-    the matching detection dict if the target is seen, else None."""
+    """Returns the matching target detection if seen, else None."""
     for _ in range(CHECKS_PER_STEP):
         detections = RobotSeeing.get_detections()
         match = _find_match(target, detections)
@@ -148,26 +114,9 @@ def _check_for_target(target):
 
 def _center_on_target(target):
     """
-    Nudges the robot with corrective turns until the target's bounding
-    box is roughly centered in frame, so "found it" means the object is
-    actually in front of the robot, not just somewhere in the camera's
-    field of view.
-
-    IMPORTANT: this reuses the exact same TURN_SPEED/TURN_DURATION as the
-    main search step, rather than a smaller proportional nudge. Real
-    hardware testing showed short sub-0.4s turns barely move the robot at
-    all - the motors spend most of a short burst just accelerating before
-    the command cuts off (the same ramp-up issue that made speed=90/
-    duration=0.45 perform WORSE than speed=60/duration=0.65 during the
-    main search). Using only the proven-reliable step size trades some
-    precision (it may overshoot slightly) for actually working - overshoot
-    self-corrects since each attempt re-checks and reverses direction
-    if needed.
-
-    Returns True if centered successfully, False if the robot lost sight
-    of the object or couldn't fully center it within MAX_CENTER_ATTEMPTS
-    (in which case the caller should NOT proceed to walk forward - see
-    perform_search_pattern below).
+    Nudges the robot with corrective turns until the target is roughly
+    centred in frame. Returns True if centred, False if it lost sight of the
+    target or couldn't centre within MAX_CENTER_ATTEMPTS.
     """
     last_offset = None
     tried_opposite = False
@@ -179,32 +128,25 @@ def _center_on_target(target):
             print("[Navigator] Lost sight of target while centering.")
             return False
 
-        offset = match["center_x_ratio"] - 0.5  # -0.5 (far left) .. +0.5 (far right)
+        offset = match["center_x_ratio"] - 0.5
         print(f"[Navigator] Centering attempt {attempt + 1}: offset={offset:.2f}")
 
         if abs(offset) <= CENTER_TOLERANCE:
-            return True  # close enough to dead ahead
+            return True
 
-        # If the last correction produced basically no change, something's
-        # not working as expected (mechanical resistance, wrong direction
-        # assumption, etc.) - try the opposite direction once as a fallback
-        # rather than repeating an attempt that isn't doing anything.
         if last_offset is not None and abs(offset - last_offset) < 0.02 and not tried_opposite:
             print("[Navigator] Last correction had no effect - trying opposite direction.")
-            offset = -offset  # flip the decision below
+            offset = -offset
             tried_opposite = True
 
         if offset < 0:
-            # object is left of center - turning left brings it toward center
             RobotMovement.handler.turn_left(speed=TURN_SPEED, duration=TURN_DURATION)
         else:
-            # object is right of center - turning right brings it toward center
             RobotMovement.handler.turn_right(speed=TURN_SPEED, duration=TURN_DURATION)
 
         last_offset = match["center_x_ratio"] - 0.5
         time.sleep(SETTLE_TIME)
 
-    # One last check after the final correction attempt
     detections = RobotSeeing.get_detections()
     match = _find_match(target, detections)
     if match:
@@ -215,16 +157,23 @@ def _center_on_target(target):
 
 def _walk_to_target(target):
     """
-    Walks toward the target CONTINUOUSLY while checking the camera, rather
-    than alternating walk-stop-look-walk.
+    Walks toward the target continuously while watching for the ball obstacle.
 
-    The robot starts walking in a background thread and keeps going while
-    this loop runs YOLO on frames. Previously each detection happened while
-    the robot was stopped (YOLO takes a second or two on a Pi's CPU), which
-    made the approach visibly lurch forward in stops and starts.
+    The obstacle here is a coloured ball, detected by RobotAvoid (colour +
+    contour), NOT by YOLO - YOLO can't reliably see the ball, which is the
+    whole reason for the colour approach. Each frame we ask RobotAvoid whether
+    a ball is close enough to matter; if so we hand control to the avoidance
+    manoeuvre, which walks around it and comes back.
 
-    Distance is estimated from the target's box height as a fraction of the
-    frame - bigger box = closer, since there's no depth sensor.
+    While walking it also STEERS - re-checking the target's horizontal position
+    and nudging back toward it - so the robot's natural drift to one side
+    doesn't make it arrive beside the target instead of at it.
+
+    Returns:
+        "reached"  - got close enough to the target.
+        "lost"     - lost sight of the target.
+        "research" - went around the ball; caller should search again.
+        "blocked"  - could not get around the ball; give up on this target.
     """
     threshold = _close_enough_threshold(target)
     print(f"[Navigator] Approaching '{target}' - will stop at box height ratio >= {threshold}")
@@ -233,63 +182,139 @@ def _walk_to_target(target):
     misses = 0
     checks = 0
 
+    # Track the biggest the target has looked so far. If it was large and then
+    # disappears, the robot has almost certainly arrived on top of it - YOLO
+    # stops detecting objects that are too close/too big to fit in frame. In
+    # that case we STOP (arrived) rather than walking forward hunting for it.
+    max_height_seen = 0.0
+    ARRIVED_IF_LOST_ABOVE = threshold * 0.65   # "was clearly close" level
+
     RobotMovement.handler.start_forward(speed=WALK_SPEED)
     try:
         while time.time() < deadline:
-            detections = RobotSeeing.get_detections()
-            match = _find_match(target, detections)
             checks += 1
 
+            # --- Ball obstacle check, before anything else ---
+            # A ball in the path takes priority over continuing to the target.
+            ball = RobotAvoid.see_ball()
+            if RobotAvoid.is_blocking(ball):
+                RobotMovement.handler.stop_forward()
+                # avoid_ball runs the full turn-away / pass / turn-back
+                # manoeuvre and tells us how it ended.
+                result = RobotAvoid.avoid_ball(target, ball)
+                if result == "avoided":
+                    # Went around it and the target is centred again - just
+                    # keep walking toward it.
+                    RobotMovement.handler.start_forward(speed=WALK_SPEED)
+                    continue
+                elif result == "research":
+                    # Went around it but lost the target - re-search.
+                    return "research"
+                else:  # "no_ball" shouldn't happen here, but treat as continue
+                    RobotMovement.handler.start_forward(speed=WALK_SPEED)
+                    continue
+
+            # --- Normal approach ---
+            detections = RobotSeeing.get_detections()
+            match = _find_match(target, detections)
+
             if match is None:
-                # A single missed frame isn't reason to abort - the target can
-                # drop out for one frame due to blur or a bad angle while moving.
                 misses += 1
-                print(f"[Navigator] Target not visible in this frame ({misses}/{MAX_CONSECUTIVE_MISSES})")
+                print(f"[Navigator] Target not visible in this frame "
+                      f"({misses}/{MAX_CONSECUTIVE_MISSES})")
+                # If the target was big just before vanishing, we've arrived on
+                # top of it - YOLO can't see an object this close. Stop here
+                # instead of walking into it hunting for a detection.
+                if max_height_seen >= ARRIVED_IF_LOST_ABOVE:
+                    print(f"[Navigator] Target filled the frame then vanished "
+                          f"(peaked at {max_height_seen:.2f}) - treating as arrived.")
+                    return "reached"
                 if misses >= MAX_CONSECUTIVE_MISSES:
                     print("[Navigator] Lost sight of target while approaching - stopping.")
-                    return
+                    return "lost"
                 continue
 
             misses = 0
             height_ratio = match["box_height_ratio"]
+            if height_ratio > max_height_seen:
+                max_height_seen = height_ratio
             print(f"[Navigator] Approaching '{target}': box height ratio={height_ratio:.2f} "
                   f"(check {checks}, target {threshold})")
 
             if height_ratio >= threshold:
                 print("[Navigator] Close enough to target.")
-                return
+                return "reached"
+
+            # --- Steering correction: counteract drift while walking ---
+            # The robot curves slightly as it walks, so if the target has
+            # drifted off to one side, nudge back toward it before carrying on.
+            # Without this the drift accumulates and the robot ends up beside
+            # the target rather than in front of it.
+            offset = match["center_x_ratio"] - 0.5
+            if abs(offset) > WALK_STEER_TOLERANCE:
+                print(f"[Navigator] Steering: target drifted to offset={offset:.2f}, correcting.")
+                RobotMovement.handler.stop_forward()
+                if offset < 0:      # target drifted LEFT -> turn left toward it
+                    RobotMovement.handler.turn_left(speed=TURN_SPEED, duration=WALK_STEER_DURATION)
+                else:               # target drifted RIGHT -> turn right toward it
+                    RobotMovement.handler.turn_right(speed=TURN_SPEED, duration=WALK_STEER_DURATION)
+                RobotMovement.handler.start_forward(speed=WALK_SPEED)
 
         print("[Navigator] Walk time limit reached - stopping.")
+        return "lost"
     finally:
-        # Always stop the walk thread, including if the loop exits early or
-        # something raises - otherwise the robot keeps walking.
         RobotMovement.handler.stop_forward()
 
 
-def perform_search_pattern(target):
+def perform_search_pattern(target, _attempt=1):
     """
-    Turns the robot in a circle, checking the camera at each step.
-    Returns True and walks toward the object if found, otherwise
-    returns False after a full rotation.
+    Turns the robot in a circle, checking the camera at each step. When it
+    finds the target it centres on it and walks toward it, going around a ball
+    if one is in the way. If it has to go around the ball and loses the target,
+    it re-searches from the new position (up to a couple of times, so it can't
+    loop forever).
+
+    Returns True if it reached the target, False otherwise.
     """
-    print(f"[Navigator] Scanning for '{target}'...")
+    MAX_RESEARCH = 2   # how many times we'll re-search after going around the ball
+
+    print(f"[Navigator] Scanning for '{target}'... (attempt {_attempt})")
     RobotSpeech.speak(RobotLanguage.phrase("searching", target))
-    RobotSeeing.set_current_target(target)  # highlights the matching box on the live view
+    RobotSeeing.set_current_target(target)
+
+    def _approach_and_handle():
+        """Centre, walk, and translate the walk result into an action.
+        Returns True (reached), False (give up), or 'research'."""
+        if not _center_on_target(target):
+            print("[Navigator] Could not center on target - resuming search.")
+            return None   # keep scanning
+        RobotSpeech.speak(RobotLanguage.phrase("found_walking", target))
+        result = _walk_to_target(target)
+        if result == "reached":
+            return True
+        if result == "blocked":
+            return False
+        if result == "research":
+            return "research"
+        # "lost" - fall back to scanning again
+        return None
 
     for step in range(NUM_STEPS):
         time.sleep(SETTLE_TIME)
         if _check_for_target(target):
             print(f"[Navigator] Target '{target}' spotted, centering...")
-            if _center_on_target(target):
-                RobotSpeech.speak(RobotLanguage.phrase("found_walking", target))
-                _walk_to_target(target)
+            outcome = _approach_and_handle()
+            if outcome is True:
                 return True
-            else:
-                print("[Navigator] Could not center on target - resuming search.")
-                # Deliberately do NOT walk forward here - the object was
-                # seen but the robot isn't actually facing it, and walking
-                # forward while badly misaligned isn't safe. Fall through
-                # to the normal turn step below and keep scanning instead.
+            if outcome is False:
+                return False
+            if outcome == "research":
+                # Went around the ball - search again from here.
+                if _attempt <= MAX_RESEARCH:
+                    return perform_search_pattern(target, _attempt=_attempt + 1)
+                print("[Navigator] Out of re-search attempts after going around the ball.")
+                return False
+            # None -> keep scanning
 
         RobotMovement.handler.turn_left(speed=TURN_SPEED, duration=TURN_DURATION)
 
@@ -297,12 +322,13 @@ def perform_search_pattern(target):
     time.sleep(SETTLE_TIME)
     if _check_for_target(target):
         print(f"[Navigator] Target '{target}' spotted on final check, centering...")
-        if _center_on_target(target):
-            RobotSpeech.speak(RobotLanguage.phrase("found_walking", target))
-            _walk_to_target(target)
+        outcome = _approach_and_handle()
+        if outcome is True:
             return True
-        else:
-            print("[Navigator] Could not center on target after final check.")
+        if outcome is False:
+            return False
+        if outcome == "research" and _attempt <= MAX_RESEARCH:
+            return perform_search_pattern(target, _attempt=_attempt + 1)
 
     print(f"[Navigator] Target '{target}' not found after full rotation.")
     return False

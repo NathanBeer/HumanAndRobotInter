@@ -79,7 +79,7 @@ def do_trick(raw_text):
             wait_seconds=RobotActions.action_duration(action_id),
         )
 
-    RobotSpeech.bark()
+    #RobotSpeech.bark()
     return True
 
 
@@ -100,7 +100,7 @@ def farewell():
         WAVE_ACTION,
         wait_seconds=RobotActions.action_duration(WAVE_ACTION),
     )
-    RobotSpeech.bark()
+    #RobotSpeech.bark()
 
 
 def run_robot():
@@ -128,7 +128,7 @@ def run_robot():
     # silently (no cue, since barking every few seconds while waiting would be
     # unbearable), so without this the user has no idea when the robot is
     # actually awake and ready to hear "בוא אליי".
-    RobotSpeech.bark()
+    #RobotSpeech.bark()
 
     while True:
         try:
@@ -154,7 +154,7 @@ def run_robot():
                 RobotMovement.handler.reset()
 
                 if RobotNavigator.perform_search_pattern("person"):
-                    RobotSpeech.bark()
+                    #RobotSpeech.bark()
                     state = "ASK"
                 else:
                     # Couldn't find the user - go back to resting and wait to
@@ -207,7 +207,7 @@ def run_robot():
             elif state == "SEARCH":
                 if RobotNavigator.perform_search_pattern(target):
                     print("[Main] Found target.")
-                    RobotSpeech.bark()
+                    #RobotSpeech.bark()
                 else:
                     RobotSpeech.speak(RobotLanguage.phrase("not_found", target))
                 state = "ASK"
